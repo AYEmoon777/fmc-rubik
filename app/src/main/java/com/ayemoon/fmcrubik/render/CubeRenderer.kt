@@ -202,7 +202,7 @@ class CubeRenderer : GLSurfaceView.Renderer {
                 wn[1] = c.m[1] * DIRS[lf][0] + c.m[5] * DIRS[lf][1] + c.m[9] * DIRS[lf][2]
                 wn[2] = c.m[2] * DIRS[lf][0] + c.m[6] * DIRS[lf][1] + c.m[10] * DIRS[lf][2]
                 val dot = c.gx * wn[0] + c.gy * wn[1] + c.gz * wn[2]
-                val exterior = dot == 1
+                val exterior = dot == 1f
                 val colorIdx = if (exterior) c.faceColor[lf] else DARK
                 Matrix.multiplyMM(tmpM, 0, c.m, 0, if (exterior) faceSticker[lf] else faceDark[lf], 0)
                 if (inLayer && a != null) {

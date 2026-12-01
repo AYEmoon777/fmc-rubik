@@ -85,6 +85,25 @@ class FmcViewModel : ViewModel() {
         loadScramble(seq)
     }
 
+    private fun loadScramble(seq: List<Int>) {
+        stopPlay()
+        scramble = seq
+        resetPlayback()
+        renderer?.resetAndApply(seq)
+        _ui.update {
+            it.copy(
+                hasPlan = false,
+                phases = emptyList(),
+                flat = emptyList(),
+                cursor = -1,
+                totalMoves = 0,
+                solved = false,
+                message = null,
+                facelets = cube.toFacelets()
+            )
+        }
+    }
+
     fun toggleDeepMode() = _ui.update { it.copy(deepMode = !it.deepMode) }
 
     fun setSpeed(ms: Float) = _ui.update { it.copy(speedMs = ms) }
@@ -161,7 +180,7 @@ class FmcViewModel : ViewModel() {
         playJob = viewModelScope.launch {
             while (_ui.value.playing && _ui.value.cursor + 1 < _ui.value.flat.size) {
                 next()
-                delay(_ui.value.speedMs)
+                delay(_ui.value.speedMs.toLong())
             }
             _ui.update { it.copy(playing = false) }
         }
