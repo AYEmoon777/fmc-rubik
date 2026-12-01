@@ -90,8 +90,15 @@ class CubeRenderer : GLSurfaceView.Renderer {
     private var uRainbow = 0
     private var uTime = 0
     private var uScale = 0
+    private var uEye = 0
     private var quadBuffer: FloatBuffer? = null
     private var vertexCount = 0
+
+    private var bgProgram = 0
+    private var bgPos = 0
+    private var bgTop = 0
+    private var bgBottom = 0
+    private var bgBuffer: FloatBuffer? = null
 
     private val pMatrix = FloatArray(16)
     private val vMatrix = FloatArray(16)
@@ -121,6 +128,20 @@ class CubeRenderer : GLSurfaceView.Renderer {
         uRainbow = GLES20.glGetUniformLocation(program, "uRainbow")
         uTime = GLES20.glGetUniformLocation(program, "uTime")
         uScale = GLES20.glGetUniformLocation(program, "uScale")
+        uEye = GLES20.glGetUniformLocation(program, "uEye")
+
+        bgProgram = buildBgProgram()
+        bgPos = GLES20.glGetAttribLocation(bgProgram, "aPos")
+        bgTop = GLES20.glGetUniformLocation(bgProgram, "uTop")
+        bgBottom = GLES20.glGetUniformLocation(bgProgram, "uBottom")
+        val bgVerts = floatArrayOf(
+            -1f, -1f, 1f, -1f, 1f, 1f,
+            -1f, -1f, 1f, 1f, -1f, 1f
+        )
+        bgBuffer = ByteBuffer.allocateDirect(bgVerts.size * 4)
+            .order(ByteOrder.nativeOrder())
+            .asFloatBuffer()
+            .also { it.put(bgVerts); it.position(0) }
 
         val verts = floatArrayOf(
             -0.47f, -0.47f, 0f, 0f, 0f, 1f,
@@ -163,6 +184,20 @@ class CubeRenderer : GLSurfaceView.Renderer {
         Matrix.setLookAtM(vMatrix, 0, ex, ey, ez, 0f, 0f, 0f, 0f, 1f, 0f)
         Matrix.multiplyMM(vpMatrix, 0, pMatrix, 0, vMatrix, 0)
 
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+        val bqb = bgBuffer
+        if (bqb != null) {
+            GLES20.glUseProgram(bgProgram)
+            bqb.position(0)
+            GLES20.glVertexAttribPointer(bgPos, 2, GLES20.GL_FLOAT, false, 8, bqb)
+            GLES20.glEnableVertexAttribArray(bgPos)
+            GLES20.glUniform3f(bgTop, 0.075f, 0.105f, 0.19f)
+            GLES20.glUniform3f(bgBottom, 0.020f, 0.027f, 0.055f)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
+            GLES20.glDisableVertexAttribArray(bgPos)
+        }
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+
         val a = anim
         val layerFace = a?.face ?: -1
 
@@ -180,6 +215,7 @@ class CubeRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform1f(uRainbow, rainbow)
         GLES20.glUniform1f(uTime, now / 1000f)
         GLES20.glUniform1f(uScale, scale)
+        GLES20.glUniform3f(uEye, ex, ey, ez)
 
         val qb = quadBuffer ?: return
         qb.position(0)
@@ -336,6 +372,7 @@ class CubeRenderer : GLSurfaceView.Renderer {
             uniform mat4 uModel;
             uniform mat3 uNormalM;
             uniform float uScale;
+            uniform vec3 uEye;
             varying vec3 vNormal;
             varying vec3 vPos;
             void main() {
@@ -351,6 +388,7 @@ class CubeRenderer : GLSurfaceView.Renderer {
             varying vec3 vNormal;
             varying vec3 vPos;
             uniform vec3 uColor;
+            uniform vec3 uEye;
             uniform float uGlow;
             uniform float uRainbow;
             uniform float uTime;
@@ -358,7 +396,12 @@ class CubeRenderer : GLSurfaceView.Renderer {
                 vec3 n = normalize(vNormal);
                 vec3 lightDir = normalize(vec3(0.4, 0.85, 0.5));
                 float diff = max(dot(n, lightDir), 0.0);
-                vec3 c = uColor * (0.45 + 0.55 * diff);
+                float fill = max(dot(n, normalize(vec3(-0.6, -0.2, 0.4))), 0.0);
+                vec3 viewDir = normalize(uEye - vPos);
+                vec3 h = normalize(lightDir + viewDir);
+                float spec = pow(max(dot(n, h), 0.0), 40.0) * 0.45;
+                vec3 c = uColor * (0.40 + 0.60 * diff) + uColor * fill * 0.12;
+                c += vec3(spec);
                 c = mix(c, vec3(1.0, 0.85, 0.35), uGlow * 0.55);
                 float wave = sin(uTime * 5.0 - (vPos.x + vPos.y + vPos.z) * 1.5);
                 c *= 1.0 + uRainbow * 0.4 * wave;
@@ -385,6 +428,36 @@ class CubeRenderer : GLSurfaceView.Renderer {
         GLES20.glShaderSource(s, src)
         GLES20.glCompileShader(s)
         return s
+    }
+
+    private fun buildBgProgram(): Int {
+        val vs = """
+            attribute vec2 aPos;
+            varying vec2 vUV;
+            void main() {
+                vUV = aPos * 0.5 + 0.5;
+                gl_Position = vec4(aPos, 0.9999, 1.0);
+            }
+        """.trimIndent()
+        val fs = """
+            precision mediump float;
+            varying vec2 vUV;
+            uniform vec3 uTop;
+            uniform vec3 uBottom;
+            void main() {
+                vec3 c = mix(uBottom, uTop, smoothstep(0.0, 1.0, vUV.y));
+                float v = length(vUV - vec2(0.5, 0.62));
+                c += vec3(0.030, 0.045, 0.085) * max(1.0 - v * 1.6, 0.0);
+                gl_FragColor = vec4(c, 1.0);
+            }
+        """.trimIndent()
+        val vShader = compileShader(GLES20.GL_VERTEX_SHADER, vs)
+        val fShader = compileShader(GLES20.GL_FRAGMENT_SHADER, fs)
+        val p = GLES20.glCreateProgram()
+        GLES20.glAttachShader(p, vShader)
+        GLES20.glAttachShader(p, fShader)
+        GLES20.glLinkProgram(p)
+        return p
     }
 
     companion object {
