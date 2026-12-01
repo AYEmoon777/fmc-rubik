@@ -63,6 +63,11 @@ class CubeRenderer : GLSurfaceView.Renderer {
         queue.add(id to durationMs.coerceIn(80L, 2000L))
     }
 
+    /** Update the live facelet colors shown on the 3D projection panels (D, L, B). */
+    fun setFacelets(f: IntArray) {
+        panelFacelets = f.copyOf(54)
+    }
+
     /** Clear all state and instantly apply [seq] to the display cube. */
     fun resetAndApply(seq: List<Int>) {
         queue.clear()
@@ -91,8 +96,16 @@ class CubeRenderer : GLSurfaceView.Renderer {
     private var uTime = 0
     private var uScale = 0
     private var uEye = 0
-    private var quadBuffer: FloatBuffer? = null
+    private var baseBuffer: FloatBuffer? = null
+    private var stickerBuffer: FloatBuffer? = null
     private var vertexCount = 0
+    private val cellM = FloatArray(16)
+    private val cellM2 = FloatArray(16)
+
+    @Volatile
+    private var panelFacelets = IntArray(54) { i -> i / 9 }
+    private val panelBase = Array(3) { FloatArray(16) }
+    private val panelFaces = intArrayOf(3, 4, 5)
 
     private var bgProgram = 0
     private var bgPos = 0
@@ -143,24 +156,38 @@ class CubeRenderer : GLSurfaceView.Renderer {
             .asFloatBuffer()
             .also { it.put(bgVerts); it.position(0) }
 
-        val verts = floatArrayOf(
-            -0.47f, -0.47f, 0f, 0f, 0f, 1f,
-            0.47f, -0.47f, 0f, 0f, 0f, 1f,
-            0.47f, 0.47f, 0f, 0f, 0f, 1f,
-            -0.47f, -0.47f, 0f, 0f, 0f, 1f,
-            0.47f, 0.47f, 0f, 0f, 0f, 1f,
-            -0.47f, 0.47f, 0f, 0f, 0f, 1f
-        )
         vertexCount = 6
-        quadBuffer = ByteBuffer.allocateDirect(verts.size * 4)
-            .order(ByteOrder.nativeOrder())
-            .asFloatBuffer()
-            .also { it.put(verts); it.position(0) }
+        baseBuffer = makeQuad(0.495f)
+        stickerBuffer = makeQuad(0.40f)
 
         for (f in 0 until 6) {
-            buildFaceMatrix(faceSticker[f], f, 0.505f)
-            buildFaceMatrix(faceDark[f], f, 0.49f)
+            buildFaceMatrix(faceSticker[f], f, 0.507f)
+            buildFaceMatrix(faceDark[f], f, 0.50f)
         }
+        buildPanelMatrix(panelBase[0], 0f, -2.35f, 0f, -90f, 1f, 0f)
+        buildPanelMatrix(panelBase[1], -2.55f, 0f, 0f, 90f, 0f, 1f)
+        buildPanelMatrix(panelBase[2], 2.3f, 0f, -1.6f, -55f, 0f, 1f)
+    }
+
+    private fun makeQuad(half: Float): FloatBuffer {
+        val v = floatArrayOf(
+            -half, -half, 0f, 0f, 0f, 1f,
+            half, -half, 0f, 0f, 0f, 1f,
+            half, half, 0f, 0f, 0f, 1f,
+            -half, -half, 0f, 0f, 0f, 1f,
+            half, half, 0f, 0f, 0f, 1f,
+            -half, half, 0f, 0f, 0f, 1f
+        )
+        return ByteBuffer.allocateDirect(v.size * 4)
+            .order(ByteOrder.nativeOrder())
+            .asFloatBuffer()
+            .also { it.put(v); it.position(0) }
+    }
+
+    private fun buildPanelMatrix(out: FloatArray, px: Float, py: Float, pz: Float, angle: Float, ax: Float, ay: Float) {
+        Matrix.setIdentityM(out, 0)
+        Matrix.translateM(out, 0, px, py, pz)
+        Matrix.rotateM(out, 0, angle, ax, ay, 0f)
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -217,13 +244,8 @@ class CubeRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform1f(uScale, scale)
         GLES20.glUniform3f(uEye, ex, ey, ez)
 
-        val qb = quadBuffer ?: return
-        qb.position(0)
-        GLES20.glVertexAttribPointer(aPos, 3, GLES20.GL_FLOAT, false, 24, qb)
-        GLES20.glEnableVertexAttribArray(aPos)
-        qb.position(3)
-        GLES20.glVertexAttribPointer(aNormal, 3, GLES20.GL_FLOAT, false, 24, qb)
-        GLES20.glEnableVertexAttribArray(aNormal)
+        val base = baseBuffer ?: return
+        val sticker = stickerBuffer ?: return
 
         val list = cubies
         for (c in list) {
@@ -232,35 +254,71 @@ class CubeRenderer : GLSurfaceView.Renderer {
                 val t = ((now - a.startMs).toFloat() / a.durationMs).coerceIn(0f, 1f)
                 0.85f * (1f - t)
             } else 0f
+            Matrix.setIdentityM(cellM, 0)
+            cellM[12] = c.gx.toFloat()
+            cellM[13] = c.gy.toFloat()
+            cellM[14] = c.gz.toFloat()
+            Matrix.multiplyMM(cellM2, 0, cellM, 0, c.m, 0)
             for (lf in 0 until 6) {
-                // world normal of this local face
                 wn[0] = c.m[0] * DIRS[lf][0] + c.m[4] * DIRS[lf][1] + c.m[8] * DIRS[lf][2]
                 wn[1] = c.m[1] * DIRS[lf][0] + c.m[5] * DIRS[lf][1] + c.m[9] * DIRS[lf][2]
                 wn[2] = c.m[2] * DIRS[lf][0] + c.m[6] * DIRS[lf][1] + c.m[10] * DIRS[lf][2]
                 val dot = c.gx * wn[0] + c.gy * wn[1] + c.gz * wn[2]
-                val exterior = dot == 1f
-                val colorIdx = if (exterior) c.faceColor[lf] else DARK
-                Matrix.multiplyMM(tmpM, 0, c.m, 0, if (exterior) faceSticker[lf] else faceDark[lf], 0)
+                val exterior = dot > 0.9f
                 if (inLayer && a != null) {
                     Matrix.setIdentityM(rotM, 0)
                     Matrix.rotateM(rotM, 0, animAngle(a, now), AXIS[a.face][0], AXIS[a.face][1], AXIS[a.face][2])
-                    Matrix.multiplyMM(tmpM2, 0, rotM, 0, tmpM, 0)
+                    Matrix.multiplyMM(tmpM2, 0, rotM, 0, cellM2, 0)
                 } else {
-                    System.arraycopy(tmpM, 0, tmpM2, 0, 16)
+                    System.arraycopy(cellM2, 0, tmpM2, 0, 16)
                 }
-                GLES20.glUniformMatrix4fv(uModel, 1, false, tmpM2, 0)
-                normalM[0] = tmpM2[0]; normalM[1] = tmpM2[1]; normalM[2] = tmpM2[2]
-                normalM[3] = tmpM2[4]; normalM[4] = tmpM2[5]; normalM[5] = tmpM2[6]
-                normalM[6] = tmpM2[8]; normalM[7] = tmpM2[9]; normalM[8] = tmpM2[10]
-                GLES20.glUniformMatrix3fv(uNormalM, 1, false, normalM, 0)
-                val col = COLORS[colorIdx]
-                GLES20.glUniform3f(uColor, col[0], col[1], col[2])
-                GLES20.glUniform1f(uGlow, glow)
-                GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, vertexCount)
+                Matrix.multiplyMM(tmpM, 0, tmpM2, 0, faceDark[lf], 0)
+                drawQuad(base, tmpM, COLORS[DARK], glow)
+                if (exterior) {
+                    Matrix.multiplyMM(tmpM, 0, tmpM2, 0, faceSticker[lf], 0)
+                    drawQuad(sticker, tmpM, COLORS[c.faceColor[lf]], glow)
+                }
             }
         }
+        drawPanels()
         GLES20.glDisableVertexAttribArray(aPos)
         GLES20.glDisableVertexAttribArray(aNormal)
+    }
+
+    private fun drawQuad(buf: FloatBuffer, model: FloatArray, col: FloatArray, glow: Float) {
+        buf.position(0)
+        GLES20.glVertexAttribPointer(aPos, 3, GLES20.GL_FLOAT, false, 24, buf)
+        GLES20.glEnableVertexAttribArray(aPos)
+        buf.position(3)
+        GLES20.glVertexAttribPointer(aNormal, 3, GLES20.GL_FLOAT, false, 24, buf)
+        GLES20.glEnableVertexAttribArray(aNormal)
+        GLES20.glUniformMatrix4fv(uModel, 1, false, model, 0)
+        normalM[0] = model[0]; normalM[1] = model[1]; normalM[2] = model[2]
+        normalM[3] = model[4]; normalM[4] = model[5]; normalM[5] = model[6]
+        normalM[6] = model[8]; normalM[7] = model[9]; normalM[8] = model[10]
+        GLES20.glUniformMatrix3fv(uNormalM, 1, false, normalM, 0)
+        GLES20.glUniform3f(uColor, col[0], col[1], col[2])
+        GLES20.glUniform1f(uGlow, glow)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, vertexCount)
+    }
+
+    private fun drawPanels() {
+        val sticker = stickerBuffer ?: return
+        val pf = panelFacelets
+        GLES20.glUniform1f(uScale, 1f)
+        GLES20.glUniform1f(uGlow, 0f)
+        for (p in 0 until 3) {
+            for (r in 0 until 3) {
+                for (cc in 0 until 3) {
+                    Matrix.setIdentityM(cellM, 0)
+                    cellM[12] = (cc - 1) * 0.9f
+                    cellM[13] = (1 - r) * 0.9f
+                    Matrix.multiplyMM(tmpM, 0, panelBase[p], 0, cellM, 0)
+                    val idx = panelFaces[p] * 9 + r * 3 + cc
+                    drawQuad(sticker, tmpM, COLORS[pf.getOrElse(idx) { DARK }], 0f)
+                }
+            }
+        }
     }
 
     private val wn = FloatArray(3)
