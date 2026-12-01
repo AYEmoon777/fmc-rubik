@@ -232,6 +232,7 @@ fun FmcApp(vm: FmcViewModel) {
         }
     }
 }
+}
 
 @Composable
 fun ProjectionPanel(name: String, facelets: IntArray, face: Int) {
