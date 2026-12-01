@@ -218,7 +218,7 @@ class FmcViewModel : ViewModel() {
                 }
                 val contUi = phasesToUi(cont, c.clone())
                 val prefix = newPhases.take(phaseIdx + 1)
-                phasesOut = prefix + contUi
+                phasesOut = prefix + contUi.first
                 prefixLen = prefix.sumOf { p -> p.alts[p.chosen].seq.size }
                 state = c
             }
